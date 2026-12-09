@@ -30,9 +30,8 @@ DCCF 的论文数据和 ReChorus 的课程数据各自采用对应的评测协�
 
 **当前状态**
 
-- `~/DCCF`、`~/ReChorus` 和 `~/.venv` 已存在。ReChorus 的 BPRMF 范例已有完整日志、可用于后续验证的权重，以及 dev/test 预测文件，实际产物位于 `~/log` 和 `~/model`。[范例日志](../log/BPRMF/BPRMF__Grocery_and_Gourmet_Food__0__lr=0.001__l2=0__emb_size=64__batch_size=256.txt)
+- `~/DCCF`、`~/ReChorus` 和 `~/MLproject/.venv` 已存在。ReChorus 的 BPRMF 范例已有完整日志、可用于后续验证的权重，以及 dev/test 预测文件，实际产物位于 `~/log` 和 `~/model`。[范例日志](../log/BPRMF/BPRMF__Grocery_and_Gourmet_Food__0__lr=0.001__l2=0__emb_size=64__batch_size=256.txt)
 - ReChorus 的 `../log` 和 `../model` 随启动目录解析。预测目录还会在日志文件名的第一个 `.` 处截断，因此日志名中的 `lr=0.001` 在预测目录里变成了 `lr=0`。[默认输出路径](../ReChorus/src/main.py#L185) · [预测目录命名`](../ReChorus/src/helpers/BaseRunner.py#L99)
-- 本次检查中，使用 `~/.venv` 得到 `torch.cuda.is_available() == False`，且 `torch_sparse`、`torch_scatter` 无法导入。DCCF 官方代码直接使用 CUDA 和 `torch_sparse`，需在实际训练会话中复核 GPU 可见性和依赖兼容性。[DCCF 环境说明](../DCCF/README.md#L16) · [DCCF 模型代码](../DCCF/model.py)
 
 **要做什么**
 
