@@ -24,3 +24,10 @@ ReChorus/data/*
 
 *.pdf
 .venv/
+
+**/results/
+**/essay/
+**/sample_solution/
+full_exp_comparison/
+gowalla_sample/
+gowalla_sparse/
