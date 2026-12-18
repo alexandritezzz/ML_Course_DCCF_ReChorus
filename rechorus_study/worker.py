@@ -38,6 +38,8 @@ class StudyRunner(BaseRunner.BaseRunner):
         self.folder = Path(self.log_path)
         self.observations = {}
         self.finalized = False
+        self.final_scores = {}
+        self.dev_scores = None
         self.fingerprint = digest(self.folder / 'job.json')
         check(args.device.type == 'cuda', '正式口径要求 CUDA，未检测到 GPU')
         self.device = torch.cuda.get_device_name(args.device)
@@ -45,7 +47,15 @@ class StudyRunner(BaseRunner.BaseRunner):
         self.params = {k: str(v) for k, v in vars(args).items()}
 
     def predict(self, dataset, *args, **kwargs):
-        scores = super().predict(dataset, *args, **kwargs)
+        # 逐轮验证独立预测。回载后复用选中轮验证分数，测试集只预测一次。
+        if self.finalized and dataset in self.final_scores:
+            scores = self.final_scores[dataset]
+        else:
+            scores = super().predict(dataset, *args, **kwargs)
+            if self.finalized:
+                self.final_scores[dataset] = scores
+            elif dataset.phase == 'dev':
+                self.dev_scores = scores
         check(scores.shape == (len(dataset), 100) and np.isfinite(scores).all(), '预测维度或数值异常')
         # 与 evaluate_method 使用完全相同的并列规则，正例在第 0 列。
         self.ranks = (scores >= scores[:, :1]).sum(axis=1).astype(np.uint8)
@@ -60,12 +70,27 @@ class StudyRunner(BaseRunner.BaseRunner):
                 np.save(f, self.ranks)
         return result
 
+    def reload_best(self, model, dev, weights, scores, expected):
+        """先核对实际回载的参数和缓冲区，再复用与该权重同时保存的验证分数。"""
+        model.load_model()
+        loaded = model.state_dict()
+        check(loaded.keys() == weights.keys() and all(
+            value.dtype == weights[k].dtype and torch.equal(value.cpu(), weights[k])
+            for k, value in loaded.items()), '回载权重与选中轮不一致')
+        # 旧断点没有分数，沿用原生验证推理和严格排名核验。
+        if scores is not None:
+            check(scores.shape == (len(dev), 100) and np.isfinite(scores).all()
+                  and np.array_equal((scores >= scores[:, :1]).sum(axis=1), expected),
+                  '选中轮验证分数与排名不一致')
+            self.final_scores[dev] = scores
+        self.finalized = True
+
     def train(self, data_dict):
         """仅扩展原生外层循环，保留原生 fit、evaluate、eval_termination 和验证选模规则。"""
         model = data_dict['train'].model
         observer = BatchObserver(model)
         history, ranks = [], []
-        best_weights = None
+        best_weights = best_scores = None
         stop = False
         if self.last.exists():
             # 仅从本实验目录恢复可信的本地模型、Adam 状态和 Python/NumPy 随机状态。
@@ -76,6 +101,7 @@ class StudyRunner(BaseRunner.BaseRunner):
             model.optimizer.load_state_dict(state['optimizer'])
             history, ranks = state['history'], state['ranks']
             best_weights, stop = state['best'], state['stop']
+            best_scores = state.get('best_dev_scores')
             restore_rng(state['rng'])
             logging.info('Resumed after epoch %s', len(history))
             del state
@@ -101,13 +127,14 @@ class StudyRunner(BaseRunner.BaseRunner):
             improved = bool(criterion[-1] == max(criterion))
             if improved:
                 best_weights = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+                best_scores = self.dev_scores.copy()
             stop = self.eval_termination(criterion)
             history.append(dict(epoch=epoch, loss=loss, **stats, **dev, saved=improved,
                                 train_s=fit_seconds, dev_s=dev_seconds, peak_mib=peak))
             # 将最优权重也纳入同一份快照，避免中断时 best 与最新进度分属不同轮次。
             state = dict(job=self.fingerprint, device=self.device, weights=model.state_dict(),
                          optimizer=model.optimizer.state_dict(), rng=rng_state(), history=history,
-                         ranks=ranks, best=best_weights, stop=stop)
+                         ranks=ranks, best=best_weights, best_dev_scores=best_scores, stop=stop)
             with atomic(self.last) as tmp:
                 torch.save(state, tmp)
             del state
@@ -129,12 +156,12 @@ class StudyRunner(BaseRunner.BaseRunner):
                      sum(r['train_s'] + r['dev_s'] for r in history))
         with atomic(Path(model.model_path)) as tmp:
             torch.save(best_weights, tmp)
-        model.load_model()
-        self.finalized = True
+        self.reload_best(model, data_dict['dev'], best_weights, best_scores, ranks[selected - 1])
         with atomic(self.folder / 'validation.npy') as tmp, tmp.open('wb') as f:
             np.save(f, np.stack(ranks))
         write_json(self.folder / 'epochs.json', history)
         self.report = dict(best=first, selected=selected, epochs=len(history), early_stop=stop,
+                           dev_source='selected_epoch' if best_scores is not None else 'reloaded_model',
                            params=model.count_variables(), device=self.device, cuda=torch.version.cuda,
                            parsed=self.params, scores=self.observations)
         # main.py 负责回载后的验证、测试和原始推荐列表输出。
@@ -159,6 +186,8 @@ def run(folder):
     check(namespace['init_args'].model_name == options['model_name'] and
           namespace['extras'] == ['--model_name', options['model_name']],
           f"未识别参数 {namespace['extras']}")
+    # 旧任务保留原训练指纹，另记实际执行最终评估的版本。
+    RUNNER.report['evaluation_worker'] = digest(Path(__file__))
     write_json(folder / 'evaluation.json', RUNNER.report)
 
 

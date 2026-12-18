@@ -1,32 +1,51 @@
-# ReChorus 六模型对比实验
+# ReChorus 对比实验
 
-**从仓库根目录运行全部 36 组，或中断后继续同一批实验**
+## 当前任务 · 旧版 DCCF 初始嵌入正则（6 组）
+
+从仓库根目录使用 [run_initial.py](run_initial.py)。只运行 [DCCF_old.py](../ReChorus/src/models/general/DCCF_old.py) 完整模型，显式传入 `--emb_reg_target initial`。运行名为 `DCCF_old_initial`，与历史 `DCCF_old` 区分。
 
 ```bash
-.venv/bin/python -B rechorus_study/run.py all
+.venv/bin/python -B rechorus_study/run_initial.py plan
+.venv/bin/python -B rechorus_study/run_initial.py all --gpu 0
+.venv/bin/python -B rechorus_study/run_initial.py status
+.venv/bin/python -B rechorus_study/run_initial.py report
 ```
 
-使用仓库现有环境、两套本地 CSV 和单张 CUDA GPU。默认 GPU 0，按种子、数据集、模型串行运行，每组一个独立 Python 进程。输出位于 `rechorus_study/results/main/`，不改原始数据缓存、模型、ReChorus 源码和以往训练结果。训练耗时可能达到数小时。按本机产物大小，建议预留约 6 GB 磁盘空间。
+- `all` 完成准备、训练、核验和汇总，中断后重发同一命令。默认 Grocery、ML1M 各跑 seed 0、1、2，可用 `--datasets Grocery --seeds 0` 分块。沿用下文的正式超参数、100 轮上限、早停和验证选模。
+- 输出在 `results/old-initial/main/`。另开批次用 `--tag <名称>`，后续命令沿用同一 tag。短测位于 `results/old-initial/.pilots/<名称>/<轮数>/`。
+- 查看 `report/summary.json` 的 `completed=6`、`complete=true`、`pilot=null`。每组 `job.json` 的 options 与 `evaluation.json` 的 parsed 应记录 initial。单模型报告不产生模型间配对表或四模型交互表。
+- 将新报告 `runs.csv` 与 `results/main/report/runs.csv` 中的 `DCCF_old` 按 dataset、seed 配对，分别计算同一测试指标的 initial 减 final。对照 `DCCF` 可考察其余实现差异。`reference.csv` 中的 regularizer_change 对照队友历史表，仅覆盖历史有值的项。
+- 无训练自检命令为 `.venv/bin/python -B rechorus_study/test_initial.py`。详见[阶段记录](../研究阶段概述.md)。
+
+## 历史六模型矩阵（36 组）
+
+原 `results/main/` 已完成。旧版两项由 `run.py` 显式传入 `--emb_reg_target final`。当前源码与历史指纹不同，复跑使用新 tag，保留旧目录供对照。以下示例使用 `replay`。
+
+```bash
+.venv/bin/python -B rechorus_study/run.py all --tag replay
+```
+
+使用仓库现有环境、两套本地 CSV 和单张 CUDA GPU。默认 GPU 0，按种子、数据集、模型串行运行，每组一个独立 Python 进程。本例输出位于 `rechorus_study/results/replay/`，不改原始数据缓存、模型、ReChorus 源码和以往训练结果。训练耗时可能达到数小时。按本机产物大小，建议预留约 6 GB 磁盘空间。
 
 ## 1. 运行与恢复
 
 ```bash
 # 仅查看正式矩阵和参数，或单独准备两套数据
 .venv/bin/python -B rechorus_study/run.py plan
-.venv/bin/python -B rechorus_study/run.py prepare
+.venv/bin/python -B rechorus_study/run.py prepare --tag replay
 
 # 按数据集、模型或种子分块。省略某个筛选项会选中该维度的全部取值
-.venv/bin/python -B rechorus_study/run.py train --datasets Grocery --seeds 0
-.venv/bin/python -B rechorus_study/run.py train --models BPRMF LightGCN
-.venv/bin/python -B rechorus_study/run.py train --models DCCF_old DCCF_old_no_cl
-.venv/bin/python -B rechorus_study/run.py train --models DCCF DCCF_no_cl
+.venv/bin/python -B rechorus_study/run.py train --tag replay --datasets Grocery --seeds 0
+.venv/bin/python -B rechorus_study/run.py train --tag replay --models BPRMF LightGCN
+.venv/bin/python -B rechorus_study/run.py train --tag replay --models DCCF_old DCCF_old_no_cl
+.venv/bin/python -B rechorus_study/run.py train --tag replay --models DCCF DCCF_no_cl
 
 # 训练期间可查看进度。队列结束后可单独汇总现有成果
-.venv/bin/python -B rechorus_study/run.py status
-.venv/bin/python -B rechorus_study/run.py report
+.venv/bin/python -B rechorus_study/run.py status --tag replay
+.venv/bin/python -B rechorus_study/run.py report --tag replay
 
 # 独立试跑，仅验证入口，不参与正式复现
-.venv/bin/python -B rechorus_study/run.py all --pilot 1 --datasets Grocery --seeds 0
+.venv/bin/python -B rechorus_study/run.py all --pilot 1 --tag replay --datasets Grocery --seeds 0
 ```
 
 - `all` 串联准备、训练、核验和汇总。执行带筛选条件的 `all` 只训练选中的组，报告覆盖同目录全部已验收组。先分块运行再执行无筛选的 `all` 可以补齐缺口。检查 `report/summary.json` 的 `complete`、`pilot` 和 `report/status.csv`，避免误用部分结果。
@@ -34,6 +53,7 @@
 - 每轮验证结束后原子替换 `last.pt`，保留当前模型、Adam、Python/NumPy/PyTorch CPU 与 CUDA 随机状态、逐轮指标和排名、最优权重和早停状态。中途按 Ctrl+C，重跑相同命令将从最后一个完整轮次继续。计划暂停可加 `--pause-at 5`，首次到达该轮且尚未停止时退出队列，继续时去掉此选项。它是绝对轮次。
 - 若在回载或输出阶段中断，下次直接使用已完成的训练快照。已有 `evaluation.json` 但没有 `done.json` 时只重做核验。每组的 `native.txt` 和 `console.log` 追加保留重启过程，统计使用断点中的连续历史，避免重复计数。
 - 数据、训练脚本、框架、模型、包版本与任务参数有变动时停止复用旧任务。输出损坏或切换实验条件时用新 tag 保留旧现场。只恢复自己生成的可信检查点。GPU 稀疏算子可能存在浮点非确定性，恢复全部状态也不能保证跨环境逐位一致。
+- 2026-12-17 的两次预测复用修复仅允许 [run.py](run.py) 列出的两个旧版指纹过渡到当前指定版本。原任务的 job.json 保留训练版本，修复后生成的 evaluation.json 另记 evaluation_worker。其他源码、参数、数据和环境仍须一致。
 - `results/` 由仓库规则忽略。迁移或归档时保留整个实验目录。单独的 `best.pt` 缺少优化器与随机状态，不能用于继续训练。
 
 ## 2. 与历史结果对齐
@@ -102,7 +122,9 @@ print(g.groupby(["model", "group", "offset"]).contribution.agg(["mean", "count"]
 
 - [protocol.py](protocol.py) 声明统一参数，[run.py](run.py) 调度任务。[graph.py](graph.py) 使用训练交互矩阵 R 分块计算 R Rᵀ R。留出正例直接查询对应位置。训练边扣除用户度与物品度之和再加 1，去掉必然存在的折返游走。supported 表示至少一条替代路径。
 - [worker.py](worker.py) 在独立进程中执行原生 [main.py](../ReChorus/src/main.py)。为类名仍为 DCCF 的旧文件添加进程内别名。仅扩展 [BaseRunner](../ReChorus/src/helpers/BaseRunner.py) 的轮次管理以保存断点、逐轮排名及分项，复用原生 fit、优化器、预测、评测、早停判定、回载与推荐文件输出。验证 @40 使用同一次预测。
-- [observer.py](observer.py) 保留原损失的返回值和梯度。新版复用 loss_components，旧版在无梯度模式下计算排序和两项正则，对比项取总损失余量。ranking、emb、cen、ssl 已加权，按批等权，包含末尾短批。基线仅报告原生 ranking。pair_win 为训练正例严格胜出比例，margin 为正分减负分。DCCF 的 user_norm、item_norm 为传播后向量平均范数，coverage 来自每批实际去重的用户或正例物品数量。
+- [observer.py](observer.py) 保留原损失的返回值和梯度。当前两版均读取同次计算的 loss_components。历史 36 组中的旧版在无梯度模式下计算排序和两项正则，对比项取总损失余量。ranking、emb、cen、ssl 已加权，按批等权，包含末尾短批。基线仅报告原生 ranking。pair_win 为训练正例严格胜出比例，margin 为正分减负分。DCCF 的 user_norm、item_norm 为传播后向量平均范数，coverage 来自每批实际去重的用户或正例物品数量。
 - train_s、dev_s 分别为原生单轮训练及验证段时间，不含落盘、最终测试和初始化，观测本身有开销。peak_mib 记录训练段 PyTorch 峰值分配量。覆盖率、热度、曝光熵和重复位置基于原生候选前 20，不能解读为全库推荐多样性。
+- 训练前测试和逐轮验证均独立预测。更新最优权重时，将同轮验证分数写入 last.pt 的 best_dev_scores。回载后逐项核对参数和缓冲区，用选中轮分数复算验证指标并导出，避免 GPU 重复推理改变近似并列的排名。测试集使用回载权重独立预测一次，导出复用该次分数。
+- evaluation.json 的 dev_source 为 selected_epoch 时使用选中轮验证分数。旧断点若没有这些分数且恢复后未再更新最优权重，则回载后重新预测验证集，标为 reloaded_model。两条路径都要求逐用户排名与选中轮完全一致。
 - [audit.py](audit.py) 复算逐轮指标，核对回载后的验证排名，逐用户检查原生推荐文件中的候选多重集、分数和正例排名。通过后写入带结果指纹的 done.json。[analysis.py](analysis.py) 只汇总核验成功的组。各组目录为 `<数据集>/seed<种子>/<模型>/`，job.json 为配置和输入指纹，evaluation.json 含实际解析参数、设备及指标。
 - 在仓库根目录执行 `.venv/bin/python -B rechorus_study/test_study.py` 运行 CPU 自检。实测记录见[核查记录](核查记录.md)。

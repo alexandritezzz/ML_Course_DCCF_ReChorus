@@ -30,4 +30,10 @@ ReChorus/data/*
 **/sample_solution/
 full_exp_comparison/
 gowalla_sample/
-gowalla_sparse/
+gowalla_sparse/*
+!gowalla_sparse/README.md
+!gowalla_sparse/sparse_model.py
+!gowalla_sparse/train.py
+!gowalla_sparse/train_old.py
+unused/
+rechorus_study/revision-*/

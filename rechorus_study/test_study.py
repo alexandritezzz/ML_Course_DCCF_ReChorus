@@ -4,7 +4,10 @@ import copy
 import sys
 import unittest
 from itertools import product
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -14,7 +17,9 @@ from analysis import aggregate, paired_rows, reference_rows, slice_rows, version
 from audit import values
 from graph import graph_features
 from observer import BatchObserver
-from protocol import DATASETS, METRICS, MODELS, SEEDS, SRC, options
+from protocol import DATASETS, HERE, METRICS, MODELS, SEEDS, SRC, digest, options
+from run import CACHED_WORKER, ORIGINAL_WORKER, compatible
+from worker import StudyRunner
 
 sys.path.insert(0, str(SRC))
 from helpers.BaseRunner import BaseRunner
@@ -24,6 +29,89 @@ from models.general import BPRMF, DCCF, DCCF_old, LightGCN
 
 
 class StudyTest(unittest.TestCase):
+    class Dataset:
+        def __init__(self, phase):
+            self.phase = phase
+
+        def __len__(self):
+            return 1
+
+    def test_final_export_reuses_scores(self):
+        dev, test = self.Dataset('dev'), self.Dataset('test')
+        runner = StudyRunner.__new__(StudyRunner)
+        runner.finalized = False
+        runner.final_scores = {}
+        runner.observations = {}
+        # 模拟原生顺序。最终 dev 在第 20、21 名并列，test 仅第 20 名命中。
+        predictions = [np.zeros((1, 100), dtype=np.float32) for _ in range(5)]
+        for scores, rank in zip(predictions, (1, 2, 3, 21, 20)):
+            scores[0, :rank] = 1
+        with TemporaryDirectory() as directory, patch.object(
+                BaseRunner, 'predict', side_effect=predictions) as predict:
+            runner.folder = Path(directory)
+            for dataset in (test, dev, dev):
+                runner.evaluate(dataset, [20], ['HR'])
+            self.assertFalse(runner.final_scores)
+            runner.finalized = True
+            self.assertEqual(runner.evaluate(dev, [20], ['HR'])['HR@20'], 0)
+            self.assertEqual(runner.evaluate(test, [20], ['HR'])['HR@20'], 1)
+            for dataset, scores in zip((dev, test), predictions[-2:]):
+                self.assertIs(runner.predict(dataset), scores)
+                np.testing.assert_array_equal(runner.ranks, np.load(runner.folder / f'{dataset.phase}_ranks.npy'))
+            self.assertEqual(predict.call_count, 5)
+
+    def test_selected_scores_after_reload(self):
+        dev, test = self.Dataset('dev'), self.Dataset('test')
+        runner = StudyRunner.__new__(StudyRunner)
+        runner.finalized = False
+        runner.final_scores = {}
+        # 同一正例在选中轮排 51，末轮和再次推理时可能排 52。
+        selected = np.arange(100, dtype=np.float32).reshape(1, -1)
+        selected[0, 0] = 49.5
+        later = selected.copy()
+        later[0, 0] = 49
+        weights = {'weight': torch.tensor([1.])}
+        model = SimpleNamespace(load_model=lambda: None, state_dict=lambda: weights)
+        with patch.object(BaseRunner, 'predict', side_effect=[selected, later, later]) as predict:
+            runner.predict(dev)
+            scores, expected = runner.dev_scores.copy(), runner.ranks.copy()
+            runner.predict(dev)
+            with self.assertRaisesRegex(ValueError, '回载权重'):
+                runner.reload_best(model, dev, {'weight': torch.tensor([2.])}, scores, expected)
+            with self.assertRaisesRegex(ValueError, '验证分数'):
+                runner.reload_best(model, dev, weights, later, expected)
+            self.assertFalse(runner.finalized)
+            runner.reload_best(model, dev, weights, scores, expected)
+            self.assertIs(runner.predict(dev), scores)
+            self.assertEqual(runner.ranks[0], 51)
+            self.assertIs(runner.predict(test), later)
+            self.assertIs(runner.predict(dev), scores)
+            self.assertEqual(predict.call_count, 3)
+
+        # 旧断点没有分数时，不能误用末轮验证分数。
+        runner.final_scores.clear()
+        runner.reload_best(model, dev, weights, None, expected)
+        with patch.object(BaseRunner, 'predict', return_value=selected) as predict:
+            runner.predict(dev)
+            predict.assert_called_once_with(dev)
+
+    def test_worker_compatibility(self):
+        current = dict(sources={'worker.py': digest(HERE / 'worker.py'), 'model.py': 'same'}, seed=0)
+        old = copy.deepcopy(current)
+        old['sources']['worker.py'] = ORIGINAL_WORKER
+        self.assertTrue(compatible(current, current))
+        self.assertTrue(compatible(old, current))
+        cached = copy.deepcopy(old)
+        cached['sources']['worker.py'] = CACHED_WORKER
+        self.assertTrue(compatible(cached, current))
+        self.assertFalse(compatible(current, cached))
+        self.assertFalse(compatible(current, old))
+        self.assertFalse(compatible(old, dict(current, seed=1)))
+        for key in ('model.py', 'worker.py'):
+            changed = copy.deepcopy(current)
+            changed['sources'][key] = 'changed'
+            self.assertFalse(compatible(old, changed))
+
     def test_native_parser(self):
         classes = {'BPRMF': BPRMF.BPRMF, 'DCCF': DCCF.DCCF,
                    'DCCF_old': DCCF_old.DCCF, 'LightGCN': LightGCN.LightGCN}

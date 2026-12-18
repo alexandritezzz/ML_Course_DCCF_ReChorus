@@ -14,6 +14,7 @@ DATASETS = {'Grocery': 'Grocery_and_Gourmet_Food', 'ML1M': 'MovieLens_1M'}
 # 维度不含填充行。Grocery 的重复负例按原始 99 个位置保留。
 SHAPES = {'Grocery': (14681, 8713, 121892), 'ML1M': (6034, 3125, 562308)}
 SEEDS = (0, 1, 2)
+INITIAL = 'DCCF_old_initial'
 MODELS = {
     'BPRMF': ('BPRMF', None),
     'LightGCN': ('LightGCN', None),
@@ -27,7 +28,7 @@ METRICS = ('HR@20', 'NDCG@20', 'HR@40', 'NDCG@40')
 
 def options(dataset, variant, seed, gpu, epochs=100):
     """历史表中 ML1M 的 BPRMF 最优轮为 100，因此全组统一上限 100。"""
-    model, ablation = MODELS[variant]
+    model, ablation = MODELS['DCCF_old' if variant == INITIAL else variant]
     args = dict(model_name=model, dataset=DATASETS[dataset], random_seed=seed,
                 gpu=gpu, epoch=epochs, early_stop=10, optimizer='Adam', lr=0.001,
                 batch_size=4096, eval_batch_size=256, num_workers=5, num_neg=1,
@@ -36,6 +37,9 @@ def options(dataset, variant, seed, gpu, epochs=100):
                 save_final_results=1)
     if model != 'BPRMF':
         args.update(n_layers=2)
+    if model == 'DCCF_old':
+        # 历史六模型矩阵始终显式使用传播后正则，避免模型默认值变化影响复跑。
+        args['emb_reg_target'] = 'initial' if variant == INITIAL else 'final'
     if ablation:
         args.update(ablation=ablation, agg='sum', n_intents=128, temp=1.0,
                     ssl_reg=0.1, emb_reg=2.5e-5, cen_reg=0.005)

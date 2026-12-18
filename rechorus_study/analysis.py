@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 
 from audit import completed, values
-from protocol import (DATASETS, METRICS, MODELS, REFERENCE, SEEDS, atomic, check, digest,
+from protocol import (DATASETS, INITIAL, METRICS, MODELS, REFERENCE, SEEDS, atomic, check, digest,
                       read_json, write_json)
 
 
@@ -105,7 +105,8 @@ def reference_rows(runs, averages):
             # 历史单种子值和均值均只有四位小数。按相同显示精度作差，原值保留在 runs/averages。
             now = float(f'{row[metric]:.4f}')
             yield dict(dataset=dataset, model=model, seed=key, reference_model=target,
-                       purpose='version_change' if model in ('DCCF', 'DCCF_no_cl') else 'replication',
+                       purpose='regularizer_change' if model == INITIAL else (
+                           'version_change' if model in ('DCCF', 'DCCF_no_cl') else 'replication'),
                        metric=metric, reference=old, current=now, delta=now-old,
                        relative_pct=100*(now-old)/old, same_4dp=old == now,
                        reference_std=parts[1] if len(parts) > 1 else None,
@@ -135,7 +136,7 @@ def exposure(folder, phase, model, degree):
                 repeated_slots20=(np.diff(np.sort(top, axis=1), axis=1) == 0).mean() * 19)
 
 
-def describe_run(folder, inputs, meta, profile):
+def describe_run(folder, inputs, meta, profile, model_name):
     report = read_json(folder / 'evaluation.json')
     history = read_json(folder / 'epochs.json')
     selected = report['selected']
@@ -158,7 +159,7 @@ def describe_run(folder, inputs, meta, profile):
                   **scores['test'], **{'dev_'+k: v for k, v in scores['dev'].items()},
                   **{'before_'+k: v for k, v in scores['before'].items()})
     degree = pd.read_csv(inputs / 'items.csv').degree.to_numpy()
-    result.update(exposure(folder, 'test', MODELS[meta['model']][0], degree))
+    result.update(exposure(folder, 'test', model_name, degree))
     return result, history
 
 
@@ -167,10 +168,10 @@ def write_table(dest, name, rows):
         pd.DataFrame(rows).to_csv(tmp, index=False, encoding='utf-8-sig', float_format='%.10g')
 
 
-def summary_text(averages, count, pilot):
+def summary_text(averages, count, pilot, total):
     title = f'短程检查（最多 {pilot} 轮，禁止作为正式结果）' if pilot else '正式实验'
     yield f'# {title}\n'
-    yield f'已核验 {count} / 36 组。n 为已完成的种子数，仅 n=3 时满足主实验要求。'
+    yield f'已核验 {count} / {total} 组。n 为已完成的种子数，仅 n=3 时满足主实验要求。'
     yield '下表为验证集 NDCG@20 选模后的测试均值 ± 样本标准差，最后一列为首次最优轮次均值。\n'
     yield '|数据集|模型|n|HR@20|NDCG@20|HR@40|NDCG@40|最优轮次|'
     yield '|---|---|---:|---:|---:|---:|---:|---:|'
@@ -181,7 +182,7 @@ def summary_text(averages, count, pilot):
                                              '|'.join(scores), row['best'])
 
 
-def summarize(root, pilot=None):
+def summarize(root, pilot=None, models=MODELS):
     dest = root / 'report'
     dest.mkdir(exist_ok=True)
     runs, epochs, pairs, slices, profiles, status = [], [], [], [], [], []
@@ -196,7 +197,7 @@ def summarize(root, pilot=None):
             features = {s: pd.read_csv(inputs / f'{s}.csv') for s in ('dev', 'test')}
         for seed in SEEDS:
             tests = {}
-            for model in MODELS:
+            for model in models:
                 folder = root / dataset / f'seed{seed}' / model
                 meta = dict(dataset=dataset, model=model, seed=seed)
                 done = completed(folder)
@@ -204,10 +205,16 @@ def summarize(root, pilot=None):
                 if not done:
                     continue
                 job = read_json(folder / 'job.json')
+                if model == INITIAL:
+                    check(job['options']['model_name'] == 'DCCF_old' and
+                          job['options']['ablation'] == 'full' and
+                          job['options']['emb_reg_target'] == 'initial' and
+                          read_json(folder / 'evaluation.json')['parsed']['emb_reg_target'] == 'initial',
+                          f'正则对照配置不匹配 {folder}')
                 check(job['inputs'] == digest(inputs / 'ready.json') and
                       (job['dataset'], job['variant'], job['seed']) == (dataset, model, seed)
                       and job['options']['epoch'] == (pilot or 100), f'任务与数据不匹配 {folder}')
-                result, history = describe_run(folder, inputs, meta, profile)
+                result, history = describe_run(folder, inputs, meta, profile, job['options']['model_name'])
                 runs.append(result)
                 epochs.extend(history)
                 dev = np.load(folder / 'validation.npy')
@@ -244,7 +251,7 @@ def summarize(root, pilot=None):
         if refs:
             write_table(dest, 'reference', refs)
     with atomic(dest / 'README.md') as tmp:
-        tmp.write_text('\n'.join(summary_text(averages, len(runs), pilot)) + '\n', encoding='utf-8')
+        tmp.write_text('\n'.join(summary_text(averages, len(runs), pilot, len(status))) + '\n', encoding='utf-8')
     write_json(dest / 'summary.json', dict(completed=len(runs), complete=len(runs) == len(status),
                                            pilot=pilot, reference_sha256=digest(REFERENCE)))
     print(f'已完成 {len(runs)}/{len(status)}，汇总见 {dest}')
