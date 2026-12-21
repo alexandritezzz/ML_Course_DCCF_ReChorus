@@ -17,7 +17,7 @@ ModuleNotFoundError: No module named 'torch_sparse'
 
 PyG 官方索引 `https://data.pyg.org/whl/torch-2.14.0+cu132.html` 中**只提供 `pyg_lib`**，
 不再提供 `torch_sparse` / `torch_scatter` 的预编译 wheel（新版本 PyG 已弃用这两个扩展包）；
-源码编译在 gcc 15.2 + CUDA 13.2 下不可行。项目实际只用到其 4 个 API，故改为原生 `torch.sparse`。
+源码编译在 gcc 15.2 + CUDA 13.2 下不可行。项目实际仅使用了其中 4 个 API，因此改用原生 `torch.sparse`。
 
 ### 改动内容
 
@@ -48,20 +48,20 @@ torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 43.66 GiB.
 
 （gowalla：`N = 108261`，`N² × 4 Byte ≈ 43.66 GiB`）
 
-原 `torch_sparse.spmm` 是不对邻接权重求导的，因此在 `_to_sparse()` 中对 `values` 调用 `.detach()`，
+原 `torch_sparse.spmm` 不会对邻接权重求导，因此在 `_to_sparse()` 中对 `values` 调用 `.detach()`，
 以保持与原实现一致的梯度语义（梯度只经由稠密输入 `x` 回传）。
 
 ### 验证
 
 1. **数值等价性**：合成二部图，与 scipy 参考实现 `D^-1/2 · A · D^-1/2 · X` 比对，
    最大绝对误差 `1.19e-07`，相对误差 `6.9e-08`（float32 精度级）。
-2. **端到端**：用 `python DCCF_PyTorch.py --dataset gowalla --epoch 1` 验证完整 40 批训练与末轮评估。
+2. **端到端**：通过 `python DCCF_PyTorch.py --dataset gowalla --epoch 1` 验证完整的 40 批训练及末轮评估流程。
 
 ### 运行提示
 
 - `torch_sparse` 相关告警 `Sparse invariant checks are implicitly disabled` 为无害提示，
-  如需消除可调用 `torch.sparse.check_sparse_tensor_invariants.disable()`。
-- 8 GB 显存建议加 `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` 降低碎片化风险。
+  如需消除该提示，可调用 `torch.sparse.check_sparse_tensor_invariants.disable()`。
+- 对于 8 GB 显存环境，建议设置 `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`，以降低碎片化风险。
 
 ---
 
