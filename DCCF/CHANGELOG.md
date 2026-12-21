@@ -8,7 +8,7 @@
 执行 `python DCCF_PyTorch.py --dataset gowalla` 时报错：
 
 ```
-File "/home/alexandrite/DCCF/model.py", line 3, in <module>
+File "model.py", line 3, in <module>
     import torch_sparse
 ModuleNotFoundError: No module named 'torch_sparse'
 ```
@@ -55,14 +55,7 @@ torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 43.66 GiB.
 
 1. **数值等价性**：合成二部图，与 scipy 参考实现 `D^-1/2 · A · D^-1/2 · X` 比对，
    最大绝对误差 `1.19e-07`，相对误差 `6.9e-08`（float32 精度级）。
-2. **端到端**：`python DCCF_PyTorch.py --dataset gowalla --epoch 1`，40/40 batch 全跑通：
-
-```
-Epoch 0 [22.2s + 5.3s]: train==[10.86425=0.34166 + 0.00506 + 0.44785 + 10.06968]
-                        test-recall=[0.1263, 0.1832], test-ndcg=[0.0737, 0.0885]
-```
-
-约 2.3 it/s，显存占用 < 3 GB。
+2. **端到端**：用 `python DCCF_PyTorch.py --dataset gowalla --epoch 1` 验证完整 40 批训练与末轮评估。
 
 ### 运行提示
 

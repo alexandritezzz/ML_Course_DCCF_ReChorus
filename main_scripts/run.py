@@ -81,7 +81,7 @@ def train(folder, inputs, job, pause, lock):
 
 def main():
     args = parse_args()
-    # 历史 main 中的同名 DCCF 使用过另一套损失，避免误读或覆盖原始汇总。
+    # 正式运行和不同轮数的短测各自保存结果。
     base = HERE / 'results' / 'regularization'
     root = base / '.pilots' / args.tag / str(args.pilot) if args.pilot else base / args.tag
     print('实验目录', root, flush=True)

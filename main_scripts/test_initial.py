@@ -37,7 +37,8 @@ class InitialTest(unittest.TestCase):
             root = Path(tmp)
             summarize(root)
             self.assertIn('0 / 36', (root / 'report/README.md').read_text())
-            self.assertFalse(read_json(root / 'report/summary.json')['complete'])
+            self.assertEqual(read_json(root / 'report/summary.json'),
+                             dict(completed=0, complete=False, pilot=None))
 
     def test_gowalla_plan(self):
         self.assertTrue(issubclass(OfficialBatchDCCF, DCCF))

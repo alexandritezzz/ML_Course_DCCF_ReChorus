@@ -1,12 +1,11 @@
-"""分析已完成的训练。历史对照、跨种子波动、同用户差值分别保留。"""
+"""汇总已核验的运行，计算跨种子统计和同用户差值。"""
 from itertools import combinations
 
 import numpy as np
 import pandas as pd
 
 from audit import completed, values
-from protocol import (DATASETS, METRICS, MODELS, REFERENCE, SEEDS, atomic, check, digest,
-                      read_json, write_json)
+from protocol import DATASETS, METRICS, MODELS, SEEDS, atomic, check, digest, read_json, write_json
 
 
 def groups(features):
@@ -78,39 +77,6 @@ def regularization_effects(slices):
         wide['reg_full'] = wide.DCCF - wide.DCCF_final
         wide['reg_no_cl'] = wide.DCCF_no_cl - wide.DCCF_final_no_cl
         yield from wide.reset_index().to_dict('records')
-
-
-def reference_rows(runs, averages):
-    """历史表使用传播后正则，初始嵌入正则仅列作对照。"""
-    table = pd.read_csv(REFERENCE, dtype=str, keep_default_na=False)
-    for row in runs + averages:
-        dataset, model = row['dataset'], row['model']
-        source = 'Grocery' if dataset == 'Grocery' else 'MovieLens-1M'
-        is_average = 'seed' not in row
-        if is_average and (row['n'] != 3 or dataset != 'Grocery'):
-            continue
-        key = '均值±标准差' if is_average else str(row['seed'])
-        target = model
-        if model.startswith('DCCF'):
-            target = 'DCCF w/o CL' if model.endswith('no_cl') else 'DCCF'
-        ref = table[(table.数据集 == source) & (table.模型 == target) & (table.随机种子 == key)]
-        if ref.empty:
-            continue
-        original = ref.iloc[0]
-        for metric in METRICS:
-            if not original[metric] or (is_average and metric.endswith('@40')):
-                continue
-            parts = original[metric].split('±')
-            old = float(parts[0])
-            # 历史单种子值和均值均只有四位小数。按相同显示精度作差，原值保留在 runs/averages。
-            now = float(f'{row[metric]:.4f}')
-            yield dict(dataset=dataset, model=model, seed=key, reference_model=target,
-                       purpose='regularizer_change' if MODELS[model][2] == 'initial' else 'replication',
-                       metric=metric, reference=old, current=now, delta=now-old,
-                       relative_pct=100*(now-old)/old, same_4dp=old == now,
-                       reference_std=parts[1] if len(parts) > 1 else None,
-                       current_std=row.get(metric + '_std'), best=row['best'],
-                       reference_best=float(original['最优轮次']))
 
 
 def aggregate(rows, keys, fields):
@@ -233,25 +199,29 @@ def summarize(root, pilot=None):
 
     averages = list(aggregate(runs, ['dataset', 'model'], [*METRICS, 'best', 'epochs', 'peak_to_last',
                                                           'train_s', 'catalog_coverage20'])) if runs else []
+    tables = []
     for table, rows in [('status', status), ('datasets', profiles), ('runs', runs), ('epochs', epochs),
                         ('averages', averages), ('slices', slices), ('paired', pairs)]:
         if rows:
             write_table(dest, table, rows)
+            tables.append(f'{table}.csv')
     if pairs:
         keys = ['dataset', 'left', 'right', 'field', 'group', 'metric']
         write_table(dest, 'paired_mean', aggregate(pairs, keys, ['delta', 'weighted_delta']))
+        tables.append('paired_mean.csv')
     if user_rows:
         with atomic(dest / 'user_ranks.csv.gz') as tmp:
             pd.concat(user_rows, ignore_index=True).to_csv(tmp, index=False, compression='gzip')
+        tables.append('user_ranks.csv.gz')
         effects = list(regularization_effects(slices))
         if effects:
             write_table(dest, 'effects', effects)
-    if runs and not pilot:
-        refs = list(reference_rows(runs, averages))
-        if refs:
-            write_table(dest, 'reference', refs)
+            tables.append('effects.csv')
     with atomic(dest / 'README.md') as tmp:
-        tmp.write_text('\n'.join(summary_text(averages, len(runs), pilot, len(status))) + '\n', encoding='utf-8')
+        lines = list(summary_text(averages, len(runs), pilot, len(status)))
+        lines.extend(['', '本次汇总生成的文件', '',
+                      *(f'- `{name}`' for name in ['README.md', 'summary.json', *tables])])
+        tmp.write_text('\n'.join(lines) + '\n', encoding='utf-8')
     write_json(dest / 'summary.json', dict(completed=len(runs), complete=len(runs) == len(status),
-                                           pilot=pilot, reference_sha256=digest(REFERENCE)))
+                                           pilot=pilot))
     print(f'已完成 {len(runs)}/{len(status)}，汇总见 {dest}')

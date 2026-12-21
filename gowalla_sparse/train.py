@@ -160,7 +160,7 @@ def write_metrics(output, result):
 
 @torch.no_grad()
 def evaluate(model, runner, corpus):
-    # 沿用 implementation 的固定 1 正 99 负测试协议。
+    # 补充评估使用固定候选，每行含 1 个正例和 99 个负例。
     positives = pd.concat(corpus.data_df.values()).groupby('user_id', sort=False)
     positives = positives.item_id.agg(set).to_dict()
     test = corpus.data_df['test']

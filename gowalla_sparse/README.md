@@ -1,17 +1,17 @@
 # Gowalla 训练入口
 
-在仓库根目录运行 [train.py](train.py)。使用现有 `.venv`、`DCCF/data/gowalla` 的官方切分和 [ReChorus DCCF](../ReChorus/src/models/general/DCCF.md)。两种正则设置共用指数式 InfoNCE、稀疏反向、采样和评测流程。
+在仓库根目录运行 [train.py](train.py)。按[项目 README](../README.md)准备环境和 `DCCF/data/gowalla` 的官方切分。训练使用 [ReChorus DCCF](../ReChorus/src/models/general/DCCF.md)。两种正则设置共用指数式 InfoNCE、稀疏反向、采样和评测流程。
 
 ```bash
 # 检查默认参数，不占用 GPU 或写入结果
-.venv/bin/python -B gowalla_sparse/train.py --plan
+python -B gowalla_sparse/train.py --plan
 
 # 初始查表向量正则（默认）和传播后向量正则
-.venv/bin/python -B gowalla_sparse/train.py --gpu 0 --emb_reg_target initial
-.venv/bin/python -B gowalla_sparse/train.py --gpu 0 --emb_reg_target final
+python -B gowalla_sparse/train.py --gpu 0 --emb_reg_target initial
+python -B gowalla_sparse/train.py --gpu 0 --emb_reg_target final
 ```
 
-默认输出为 `results/gowalla-official40-<initial或final>-150-seed0/`。已有目录不会被覆盖，不支持断点续训。重跑用 `--output gowalla_sparse/results/<新目录>`。历史两次正式运行的目录和数值见[阶段记录](../研究阶段概述.md)。
+默认输出为 `gowalla_sparse/results/gowalla-official40-<initial或final>-150-seed0/`。已有目录不会被覆盖，不支持断点续训。重跑用 `--output gowalla_sparse/results/<新目录>`。
 
 ## 训练口径
 

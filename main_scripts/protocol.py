@@ -9,7 +9,6 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 SRC = ROOT / 'ReChorus/src'
 DATA = ROOT / 'ReChorus/data'
-REFERENCE = ROOT / 'implementation/最终结果表.csv'
 DATASETS = {'Grocery': 'Grocery_and_Gourmet_Food', 'ML1M': 'MovieLens_1M'}
 # 维度不含填充行。Grocery 的重复负例按原始 99 个位置保留。
 SHAPES = {'Grocery': (14681, 8713, 121892), 'ML1M': (6034, 3125, 562308)}
@@ -27,7 +26,7 @@ METRICS = ('HR@20', 'NDCG@20', 'HR@40', 'NDCG@40')
 
 
 def options(dataset, variant, seed, gpu, epochs=100):
-    """历史表中 ML1M 的 BPRMF 最优轮为 100，因此全组统一上限 100。"""
+    """两套数据使用一致的训练及选模预算。"""
     model, ablation, target = MODELS[variant]
     args = dict(model_name=model, dataset=DATASETS[dataset], random_seed=seed,
                 gpu=gpu, epoch=epochs, early_stop=10, optimizer='Adam', lr=0.001,

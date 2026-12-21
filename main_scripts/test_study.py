@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from analysis import aggregate, paired_rows, reference_rows, slice_rows, regularization_effects
+from analysis import aggregate, paired_rows, regularization_effects, slice_rows
 from audit import values
 from graph import graph_features
 from observer import BatchObserver
@@ -158,19 +158,28 @@ class StudyTest(unittest.TestCase):
         pair = next(paired_rows('Grocery', 0, {'DCCF': ranks, 'BPRMF': dev[1]}, frame))
         self.assertEqual((pair['wins'], pair['losses'], pair['ties']), (0, 2, 1))
 
-    def test_reference_scope(self):
+    def test_run_statistics(self):
         runs = [dict(dataset='Grocery', model='DCCF_final', seed=s, best=4,
                      **{k: s / 10 for k in METRICS}) for s in SEEDS]
-        average = list(aggregate(runs, ['dataset', 'model'], [*METRICS, 'best']))
-        self.assertAlmostEqual(average[0]['HR@20_std'], 0.1)
-        refs = list(reference_rows(runs, average))
-        self.assertEqual(len(refs), 10)  # 4 + 2 + 2 个单种子指标，2 个均值
-        self.assertTrue(all(r['metric'].endswith('@20') or r['seed'] == '0' for r in refs))
-        self.assertEqual(refs[0]['reference'], 0.5449)
-        self.assertEqual(refs[0]['purpose'], 'replication')
-        for model in ('DCCF', 'DCCF_no_cl'):
-            ref = next(reference_rows([dict(runs[0], model=model)], []))
-            self.assertEqual(ref['purpose'], 'regularizer_change')
+        average, = aggregate(runs, ['dataset', 'model'], [*METRICS, 'best'])
+        self.assertEqual(average['n'], 3)
+        self.assertAlmostEqual(average['HR@20'], 0.1)
+        self.assertAlmostEqual(average['HR@20_std'], 0.1)
+        single, = aggregate(runs[:1], ['dataset', 'model'], METRICS)
+        self.assertTrue(np.isnan(single['HR@20_std']))
+
+        features = pd.DataFrame(dict(paths=[0], user_degree=[1], item_degree=[1],
+                                     duplicate_slots=[0], time=[2], last_train_time=[1]))
+        pairs = []
+        for seed, initial, final in [(0, 1, 21), (1, 1, 21), (2, 21, 1)]:
+            ranks = {'DCCF_final': np.array([final]), 'DCCF': np.array([initial])}
+            pairs.extend(row for row in paired_rows('Grocery', seed, ranks, features)
+                         if row['field'] == 'all' and row['metric'] == 'HR@20')
+        self.assertEqual([(p['left'], p['right'], p['delta']) for p in pairs],
+                         [('DCCF', 'DCCF_final', delta) for delta in (1, 1, -1)])
+        paired, = aggregate(pairs, ['dataset', 'left', 'right', 'field', 'group', 'metric'], ['delta'])
+        self.assertAlmostEqual(paired['delta'], 1 / 3)
+        self.assertAlmostEqual(paired['delta_std'], 2 / np.sqrt(3))
 
     def test_matching_epochs(self):
         # 只有首轮共同可比。测试权重允许各自选轮，差中之差为 (0.4−0.3)−(0.2−0.15)。

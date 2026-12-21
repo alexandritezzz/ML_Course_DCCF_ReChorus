@@ -1,8 +1,8 @@
 # Dataset
 
-We include the public [Amazon dataset](http://jmcauley.ucsd.edu/data/amazon/links.html) (*Grocery_and_Gourmet_Food* category, 5-core version with metadata), [MIND-Large dataset](https://msnews.github.io/), and [MovieLens-1M](https://grouplens.org/datasets/movielens/) as our built-in datasets.
-The pre-processed version of Amazon dataset can be found in the `./Grocery_and_Gourmet_Food` dir, which supports Top-k recommendation tasks.
-You can also download and process MIND and MovieLens datasets for CTR prediction, Top-k recommendation, and re-ranking tasks in the corresponding notebooks in `MIND_Large` and `MovieLens_1M` datasets.
+For the datasets used in this repository, follow the [project README](../../README.md#数据).
+
+The upstream framework provides additional data and notebooks for CTR prediction, Top-k recommendation, and re-ranking. See the [upstream data directory](https://github.com/THUwangcy/ReChorus/tree/master/data).
 
 Our framework can also work with other datasets easily. We describe the required file formats for each task and the format for context information below:
 

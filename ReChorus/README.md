@@ -40,7 +40,7 @@ Generally, ReChorus decomposes the whole process into three modules:
 ![logo](./docs/_static/module_new.png)
 
 ## Requirements & Getting Started
-See in the doc for [Requirements & Getting Started](https://github.com/THUwangcy/ReChorus/tree/master/docs/Getting_Started.md).
+For the course experiments, follow the [project README](../README.md) for installation and data preparation. See [Getting Started](docs/Getting_Started.md) for the framework entry point.
 
 ## Tasks & Settings
 

@@ -1,6 +1,6 @@
 # Disentangled Contrastive Collaborative Filtering
 
-This is the PyTorch implementation by <a href='https://github.com/Re-bin'>@Re-bin</a> for DCCF model proposed in this paper:
+The [upstream repository](https://github.com/HKUDS/DCCF) provides the PyTorch implementation by <a href='https://github.com/Re-bin'>@Re-bin</a> for DCCF model proposed in this paper:
 
  >**Disentangled Contrastive Collaborative Filtering**  
  > Xubin Ren, Lianghao Xia, Jiashu Zhao, Dawei Yin, Chao Huang*\
@@ -15,13 +15,7 @@ In this paper, we propose a disentangled contrastive learning method for recomme
 
 ## Environment
 
-The codes are written in Python 3.8.13 with the following dependencies.
-
-- numpy == 1.22.3
-- pytorch == 1.11.0 (GPU version)
-- torch-scatter == 2.0.9
-- torch-sparse == 0.6.14
-- scipy == 1.9.3
+For this copy, follow the [project README](../README.md) to install dependencies and download Gowalla. See the [changelog](CHANGELOG.md) for the port from the upstream sparse extensions to PyTorch.
 
 ##  Dataset
 
@@ -30,6 +24,8 @@ We utilized three public datasets to evaluate DCCF:  *Gowalla, Amazon-book,* and
 Note that the validation set is only used for tuning hyperparameters, and for *Gowalla* / *Tmall*, the validation set is merged into the training set for training.
 
 ## Examples to run the codes
+
+Run these commands from the `DCCF/` directory with the relevant upstream dataset.
 
 The command to train DCCF on the Gowalla / Amazon-book / Tmall dataset is as follows.
 
