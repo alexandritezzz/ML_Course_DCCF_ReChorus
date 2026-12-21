@@ -16,7 +16,6 @@ from protocol import SRC, atomic, check, digest, read_json, write_json
 
 sys.path.insert(0, str(SRC))
 from helpers import BaseRunner
-from models.general import DCCF_old
 from utils import utils
 
 
@@ -77,12 +76,10 @@ class StudyRunner(BaseRunner.BaseRunner):
         check(loaded.keys() == weights.keys() and all(
             value.dtype == weights[k].dtype and torch.equal(value.cpu(), weights[k])
             for k, value in loaded.items()), '回载权重与选中轮不一致')
-        # 旧断点没有分数，沿用原生验证推理和严格排名核验。
-        if scores is not None:
-            check(scores.shape == (len(dev), 100) and np.isfinite(scores).all()
-                  and np.array_equal((scores >= scores[:, :1]).sum(axis=1), expected),
-                  '选中轮验证分数与排名不一致')
-            self.final_scores[dev] = scores
+        check(scores is not None and scores.shape == (len(dev), 100) and np.isfinite(scores).all()
+              and np.array_equal((scores >= scores[:, :1]).sum(axis=1), expected),
+              '选中轮验证分数与排名不一致')
+        self.final_scores[dev] = scores
         self.finalized = True
 
     def train(self, data_dict):
@@ -101,7 +98,7 @@ class StudyRunner(BaseRunner.BaseRunner):
             model.optimizer.load_state_dict(state['optimizer'])
             history, ranks = state['history'], state['ranks']
             best_weights, stop = state['best'], state['stop']
-            best_scores = state.get('best_dev_scores')
+            best_scores = state['best_dev_scores']
             restore_rng(state['rng'])
             logging.info('Resumed after epoch %s', len(history))
             del state
@@ -161,7 +158,7 @@ class StudyRunner(BaseRunner.BaseRunner):
             np.save(f, np.stack(ranks))
         write_json(self.folder / 'epochs.json', history)
         self.report = dict(best=first, selected=selected, epochs=len(history), early_stop=stop,
-                           dev_source='selected_epoch' if best_scores is not None else 'reloaded_model',
+                           dev_source='selected_epoch',
                            params=model.count_variables(), device=self.device, cuda=torch.version.cuda,
                            parsed=self.params, scores=self.observations)
         # main.py 负责回载后的验证、测试和原始推荐列表输出。
@@ -174,8 +171,6 @@ def run(folder):
     options = job['options']
     os.environ['CUDA_VISIBLE_DEVICES'] = options['gpu']
     check(torch.cuda.is_available(), '没有可用 CUDA 设备')
-    # 旧文件名为 DCCF_old.py，类名仍为 DCCF。别名只存在于本进程。
-    DCCF_old.DCCF_old = DCCF_old.DCCF
     BaseRunner.BaseRunner = StudyRunner
     opts = dict(options, path=str(folder.parents[2] / 'input'),
                 log_file=str(folder / 'native.txt'), model_path=str(folder / 'best.pt'))
@@ -186,7 +181,6 @@ def run(folder):
     check(namespace['init_args'].model_name == options['model_name'] and
           namespace['extras'] == ['--model_name', options['model_name']],
           f"未识别参数 {namespace['extras']}")
-    # 旧任务保留原训练指纹，另记实际执行最终评估的版本。
     RUNNER.report['evaluation_worker'] = digest(Path(__file__))
     write_json(folder / 'evaluation.json', RUNNER.report)
 

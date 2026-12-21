@@ -1,6 +1,6 @@
-# DCCF_old 嵌入正则开关
+# DCCF 嵌入正则开关
 
-[模型源码](DCCF_old.py) 保留类名 DCCF，同时提供原生入口需要的同名别名 DCCF_old。命令行模型名为 `--model_name DCCF_old`。
+[模型源码](DCCF.py) 由原生入口通过 `--model_name DCCF` 加载。
 
 | 参数 | 正则对象 | 用途 |
 |---|---|---|
@@ -11,4 +11,4 @@
 
 前向额外返回候选 ID，避免按打乱后的列位置推断正例。正例去重仍读取 pos_item。loss_components 返回已加权的排序、嵌入、原型和对比四项，loss 沿原顺序相加。ReChorus 和 Gowalla 共用此模型，备份文件不参与训练。
 
-正式命令见 [ReChorus 六组入口](../../../../rechorus_study/README.md) 与 [Gowalla 入口](../../../../gowalla_sparse/README.md)。历史六模型运行器为旧模型显式传入 final。新模型文件 DCCF.py 使用交叉熵式 InfoNCE，本开关仅适用于 DCCF_old.py。
+运行命令见 [ReChorus 对照实验](../../../../rechorus_study/README.md) 与 [Gowalla 入口](../../../../gowalla_sparse/README.md)。

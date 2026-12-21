@@ -12,44 +12,55 @@ import torch
 
 from analysis import summarize
 from observer import BatchObserver
-from protocol import DATASETS, INITIAL, ROOT, SEEDS, SRC, options, read_json
+from protocol import DATASETS, ROOT, SEEDS, SRC, options, read_json
 from run import parse_args
 
 sys.path[:0] = [str(ROOT), str(SRC)]
 from gowalla_sparse import train
-from gowalla_sparse.sparse_model import OfficialBatchOldDCCF
-from implementation.DCCF_old import DCCF as Backup
-from models.general.DCCF_old import DCCF, DCCF_old
+from gowalla_sparse.sparse_model import OfficialBatchDCCF
+from models.general.DCCF import DCCF
 
 
 class InitialTest(unittest.TestCase):
     def test_matrix(self):
-        with patch.object(sys, 'argv', ['run_initial.py', 'plan']):
-            args = parse_args(initial=True)
-        self.assertEqual(args.models, [INITIAL])
+        with patch.object(sys, 'argv', ['run.py', 'plan', '--models', 'DCCF']):
+            args = parse_args()
+        self.assertEqual(args.models, ['DCCF'])
         self.assertEqual(len(list(product(args.datasets, args.seeds, args.models))), 6)
         for dataset, seed in product(DATASETS, SEEDS):
-            original = options(dataset, 'DCCF_old', seed, '0')
-            self.assertEqual(original['emb_reg_target'], 'final')
-            self.assertEqual(options(dataset, INITIAL, seed, '0'),
-                             dict(original, emb_reg_target='initial'))
-            self.assertEqual(options(dataset, 'DCCF_old_no_cl', seed, '0')['emb_reg_target'], 'final')
+            for suffix in ('', '_no_cl'):
+                original = options(dataset, 'DCCF_final' + suffix, seed, '0')
+                self.assertEqual((original['model_name'], original['emb_reg_target']), ('DCCF', 'final'))
+                self.assertEqual(options(dataset, 'DCCF' + suffix, seed, '0'),
+                                 dict(original, emb_reg_target='initial'))
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            summarize(root, models=(INITIAL,))
-            self.assertIn('0 / 6', (root / 'report/README.md').read_text())
+            summarize(root)
+            self.assertIn('0 / 36', (root / 'report/README.md').read_text())
             self.assertFalse(read_json(root / 'report/summary.json')['complete'])
 
     def test_gowalla_plan(self):
-        self.assertIs(DCCF_old, DCCF)
-        self.assertTrue(issubclass(OfficialBatchOldDCCF, DCCF))
+        self.assertTrue(issubclass(OfficialBatchDCCF, DCCF))
         for target, flags in [('initial', []), ('final', ['--emb_reg_target', 'final'])]:
-            with patch.object(sys, 'argv', ['train_old.py', '--plan', *flags]):
-                args = train.parse_args(old=True)
-            self.assertEqual((args.model_name, args.emb_reg_target), ('DCCF_old', target))
+            with patch.object(sys, 'argv', ['train.py', '--plan', *flags]):
+                args = train.parse_args()
+            self.assertEqual((args.model_name, args.emb_reg_target), ('DCCF', target))
             self.assertEqual((args.official_sampling, args.batch_size, args.epoch, args.random_seed),
                              (True, 10240, 150, 0))
-            self.assertIn(f'old-{target}', args.output.name)
+            self.assertIn(f'official40-{target}-', args.output.name)
+
+    def test_exponential_info_nce(self):
+        # 取不连续的行，独立核对温度、批内分母和两个稳定项。
+        corpus = SimpleNamespace(n_users=3, n_items=3, train_clicked_set={1:{1}, 2:{2}})
+        args = DCCF.parse_model_args(argparse.ArgumentParser()).parse_args(['--temp', '0.7'])
+        args.device = torch.device('cpu')
+        model = DCCF(args, corpus)
+        a = torch.tensor([[3., 4.], [1., 0.], [0., 2.]], dtype=torch.double)
+        b = a.flip(0)
+        idx = torch.tensor([0, 2])
+        scores = (torch.tensor([[0.8, 1.], [1., 0.8]], dtype=torch.double) / args.temp).exp()
+        expected = -(scores.diagonal() / (scores.sum(1) + 1e-8) + 1e-8).log().mean()
+        torch.testing.assert_close(model._info_nce(a, b, idx), expected, atol=1e-14, rtol=0)
 
     def test_only_embedding_target_changes(self):
         torch.manual_seed(2)
@@ -61,22 +72,23 @@ class InitialTest(unittest.TestCase):
             args = DCCF.parse_model_args(argparse.ArgumentParser()).parse_args(['--ablation', mode])
             self.assertEqual(args.emb_reg_target, 'initial')
             args.device = torch.device('cpu')
-            backup = Backup(args, corpus).double()
+            args.emb_reg_target = 'final'
+            control = DCCF(args, corpus).double()
             for target in ('initial', 'final'):
                 args.emb_reg_target = target
-                backup.zero_grad(set_to_none=True)
-                ref = backup(batch)
+                control.zero_grad(set_to_none=True)
+                ref = control(batch)
                 ref['prediction'] = ref['prediction'][:, [1, 0, 2]]
                 if target == 'initial':
-                    # 手工对照仅替换原版 loss 的两个输入，预测和视图不变。
-                    ref['u_emb'] = backup.user_embedding(batch['user_id'])
-                    ref['i_emb'] = backup.item_embedding(batch['item_id'])
-                expected = backup.loss(ref)
+                    # 以 final 为对照，仅替换正则输入，预测和视图不变。
+                    ref['u_emb'] = control.user_embedding(batch['user_id'])
+                    ref['i_emb'] = control.item_embedding(batch['item_id'])
+                expected = control.loss(ref)
                 expected.backward()
-                for cls in (DCCF, OfficialBatchOldDCCF):
+                for cls in (DCCF, OfficialBatchDCCF):
                     with self.subTest(mode=mode, target=target, cls=cls):
                         model = cls(args, corpus).double()
-                        model.load_state_dict(backup.state_dict())
+                        model.load_state_dict(control.state_dict())
                         if cls == DCCF:
                             observer = BatchObserver(model)
                         else:
@@ -92,7 +104,7 @@ class InitialTest(unittest.TestCase):
                         reg = args.emb_reg * (ref['u_emb'].norm().square() + ref['i_emb'].norm().square())
                         torch.testing.assert_close(emb, reg, atol=0, rtol=0)
                         tol = 0 if cls == DCCF else 1e-12
-                        for p, q in zip(model.parameters(), backup.parameters()):
+                        for p, q in zip(model.parameters(), control.parameters()):
                             torch.testing.assert_close(p.grad, q.grad, atol=tol, rtol=0)
 
 

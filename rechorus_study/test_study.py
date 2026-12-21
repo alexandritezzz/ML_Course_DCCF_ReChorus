@@ -13,19 +13,19 @@ import numpy as np
 import pandas as pd
 import torch
 
-from analysis import aggregate, paired_rows, reference_rows, slice_rows, version_effects
+from analysis import aggregate, paired_rows, reference_rows, slice_rows, regularization_effects
 from audit import values
 from graph import graph_features
 from observer import BatchObserver
-from protocol import DATASETS, HERE, METRICS, MODELS, SEEDS, SRC, digest, options
-from run import CACHED_WORKER, ORIGINAL_WORKER, compatible
+from protocol import DATASETS, METRICS, MODELS, SEEDS, SRC, options, write_json
+from run import check_existing, specification
 from worker import StudyRunner
 
 sys.path.insert(0, str(SRC))
 from helpers.BaseRunner import BaseRunner
 from helpers.BaseReader import BaseReader
 from main import parse_global_args
-from models.general import BPRMF, DCCF, DCCF_old, LightGCN
+from models.general import BPRMF, DCCF, LightGCN
 
 
 class StudyTest(unittest.TestCase):
@@ -88,33 +88,33 @@ class StudyTest(unittest.TestCase):
             self.assertIs(runner.predict(dev), scores)
             self.assertEqual(predict.call_count, 3)
 
-        # 旧断点没有分数时，不能误用末轮验证分数。
-        runner.final_scores.clear()
-        runner.reload_best(model, dev, weights, None, expected)
-        with patch.object(BaseRunner, 'predict', return_value=selected) as predict:
-            runner.predict(dev)
-            predict.assert_called_once_with(dev)
+        # 当前任务的断点必须含选中轮验证分数。
+        with self.assertRaisesRegex(ValueError, '验证分数'):
+            runner.reload_best(model, dev, weights, None, expected)
 
-    def test_worker_compatibility(self):
-        current = dict(sources={'worker.py': digest(HERE / 'worker.py'), 'model.py': 'same'}, seed=0)
-        old = copy.deepcopy(current)
-        old['sources']['worker.py'] = ORIGINAL_WORKER
-        self.assertTrue(compatible(current, current))
-        self.assertTrue(compatible(old, current))
-        cached = copy.deepcopy(old)
-        cached['sources']['worker.py'] = CACHED_WORKER
-        self.assertTrue(compatible(cached, current))
-        self.assertFalse(compatible(current, cached))
-        self.assertFalse(compatible(current, old))
-        self.assertFalse(compatible(old, dict(current, seed=1)))
-        for key in ('model.py', 'worker.py'):
-            changed = copy.deepcopy(current)
-            changed['sources'][key] = 'changed'
-            self.assertFalse(compatible(old, changed))
+    def test_resume_requires_matching_job(self):
+        args = SimpleNamespace(gpu='0', pilot=None)
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            inputs = root / 'input' / DATASETS['Grocery']
+            inputs.mkdir(parents=True)
+            write_json(inputs / 'ready.json', {})
+            folder = root / 'Grocery/seed0/DCCF'
+            folder.mkdir(parents=True)
+            job = specification(args, inputs, 'Grocery', 'DCCF', 0)
+            write_json(folder / 'job.json', job)
+            check_existing(root, args)
+            for key, field in [('sources', 'worker.py'), ('sources', 'DCCF.py'),
+                               ('options', 'emb_reg_target')]:
+                changed = copy.deepcopy(job)
+                changed[key][field] = 'changed'
+                write_json(folder / 'job.json', changed)
+                with self.assertRaisesRegex(ValueError, '--tag'):
+                    check_existing(root, args)
 
     def test_native_parser(self):
         classes = {'BPRMF': BPRMF.BPRMF, 'DCCF': DCCF.DCCF,
-                   'DCCF_old': DCCF_old.DCCF, 'LightGCN': LightGCN.LightGCN}
+                   'LightGCN': LightGCN.LightGCN}
         matrix = list(product(DATASETS, MODELS, SEEDS))
         self.assertEqual(len(matrix), 36)
         for ds, name, seed in matrix:
@@ -128,6 +128,7 @@ class StudyTest(unittest.TestCase):
             self.assertEqual((args.epoch, args.early_stop, args.random_seed), (100, 10, seed))
             self.assertEqual((args.num_neg, args.test_all, args.main_metric), (1, 0, 'NDCG@20'))
             self.assertEqual(getattr(args, 'ablation', None), MODELS[name][1])
+            self.assertEqual(getattr(args, 'emb_reg_target', None), MODELS[name][2])
 
     def test_graph(self):
         # 前两个用户构成四环，第三个仅连物品 2。最后一个物品只有留出交互。
@@ -158,7 +159,7 @@ class StudyTest(unittest.TestCase):
         self.assertEqual((pair['wins'], pair['losses'], pair['ties']), (0, 2, 1))
 
     def test_reference_scope(self):
-        runs = [dict(dataset='Grocery', model='DCCF_old', seed=s, best=4,
+        runs = [dict(dataset='Grocery', model='DCCF_final', seed=s, best=4,
                      **{k: s / 10 for k in METRICS}) for s in SEEDS]
         average = list(aggregate(runs, ['dataset', 'model'], [*METRICS, 'best']))
         self.assertAlmostEqual(average[0]['HR@20_std'], 0.1)
@@ -166,17 +167,21 @@ class StudyTest(unittest.TestCase):
         self.assertEqual(len(refs), 10)  # 4 + 2 + 2 个单种子指标，2 个均值
         self.assertTrue(all(r['metric'].endswith('@20') or r['seed'] == '0' for r in refs))
         self.assertEqual(refs[0]['reference'], 0.5449)
+        self.assertEqual(refs[0]['purpose'], 'replication')
+        for model in ('DCCF', 'DCCF_no_cl'):
+            ref = next(reference_rows([dict(runs[0], model=model)], []))
+            self.assertEqual(ref['purpose'], 'regularizer_change')
 
     def test_matching_epochs(self):
         # 只有首轮共同可比。测试权重允许各自选轮，差中之差为 (0.4−0.3)−(0.2−0.15)。
         rows = []
         for name, epoch, score in [('DCCF', 1, .4), ('DCCF_no_cl', 2, .3),
-                                  ('DCCF_old', 5, .2), ('DCCF_old_no_cl', 6, .15)]:
+                                  ('DCCF_final', 5, .2), ('DCCF_final_no_cl', 6, .15)]:
             for split, step in [('dev', 1), ('test', epoch)]:
                 rows.append(dict(dataset='Grocery', seed=0, model=name, split=split, epoch=step,
                                  field='all', group='all', users=5, **{m: score for m in METRICS}))
         rows.append(dict(rows[0], epoch=2))
-        effects = list(version_effects(rows))
+        effects = list(regularization_effects(rows))
         self.assertEqual(len(effects), 8)
         for effect in effects:
             self.assertEqual(effect['epoch'], int(effect['split'] == 'dev'))
@@ -187,8 +192,9 @@ class StudyTest(unittest.TestCase):
         corpus = SimpleNamespace(n_users=4, n_items=5, train_clicked_set={1:{1, 2}, 2:{2}, 3:{3}})
         batch = dict(user_id=torch.tensor([1, 2, 1]), item_id=torch.tensor([[1, 3], [2, 4], [2, 4]]),
                      pos_item=torch.tensor([1, 2, 2]))
-        for cls, mode in product([DCCF.DCCF, DCCF_old.DCCF], ['full', 'no_cl']):
-            args = cls.parse_model_args(argparse.ArgumentParser()).parse_args(['--ablation', mode])
+        cls = DCCF.DCCF
+        for target, mode in product(['initial', 'final'], ['full', 'no_cl']):
+            args = cls.parse_model_args(argparse.ArgumentParser()).parse_args(['--ablation', mode, '--emb_reg_target', target])
             args.device = torch.device('cpu')
             control = cls(args, corpus)
             monitored = copy.deepcopy(control)

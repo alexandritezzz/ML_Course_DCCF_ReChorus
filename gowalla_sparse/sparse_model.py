@@ -1,11 +1,10 @@
-"""两版 ReChorus DCCF 共用非零边反向和大批量对比损失重算。"""
+"""为 ReChorus DCCF 提供非零边反向和大批量对比损失重算。"""
 
 import torch
 from torch.autograd.function import once_differentiable
 from torch.utils.checkpoint import checkpoint
 
 from models.general.DCCF import DCCF
-from models.general.DCCF_old import DCCF as OldDCCF
 
 
 class SparsePropagation(torch.autograd.Function):
@@ -35,13 +34,13 @@ class SparsePropagation(torch.autograd.Function):
         return None, grad_values, grad_embeddings
 
 
-class SparseMixin:
+class OfficialBatchDCCF(DCCF):
     batch_components = None
 
     def loss_components(self, out_dict):
         parts = super().loss_components(out_dict)
         if self.batch_components is not None:
-            # 两种训练循环共用此处，只保留标量，轮末一次性同步到 CPU。
+            # 只保留标量，轮末一次性同步到 CPU。
             self.batch_components.append(torch.stack([part.detach() for part in parts]))
         return parts
 
@@ -59,23 +58,9 @@ class SparseMixin:
             return SparsePropagation.apply(self.adj_idx, values, X)
         return super()._prop_with_values(values, X)
 
-
-class OfficialBatchMixin:
     def _info_nce(self, v1, v2, idx):
         # 10,240 个样本时，各视图的成对分数在反向时逐个重算。
         return checkpoint(
             super()._info_nce, v1, v2, idx,
             use_reentrant=False, preserve_rng_state=False,
         )
-
-
-class GowallaDCCF(SparseMixin, DCCF):
-    pass
-
-
-class OfficialBatchDCCF(OfficialBatchMixin, GowallaDCCF):
-    pass
-
-
-class OfficialBatchOldDCCF(OfficialBatchMixin, SparseMixin, OldDCCF):
-    """沿用旧版指数式 InfoNCE，正则对象由模型参数指定。"""

@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 
 from audit import completed, values
-from protocol import (DATASETS, INITIAL, METRICS, MODELS, REFERENCE, SEEDS, atomic, check, digest,
+from protocol import (DATASETS, METRICS, MODELS, REFERENCE, SEEDS, atomic, check, digest,
                       read_json, write_json)
 
 
@@ -46,8 +46,8 @@ def slice_rows(meta, phase, features, ranks, selected):
 
 
 def paired_rows(dataset, seed, tests, features):
-    # 左减右，优先把新版本、完整模型放在左列。所有配对基于相同用户和候选。
-    order = ['DCCF', 'DCCF_no_cl', 'DCCF_old', 'DCCF_old_no_cl', 'LightGCN', 'BPRMF']
+    # 左减右，优先把初始嵌入正则、完整模型放在左列。所有配对基于相同用户和候选。
+    order = ['DCCF', 'DCCF_no_cl', 'DCCF_final', 'DCCF_final_no_cl', 'LightGCN', 'BPRMF']
     for left, right in combinations([m for m in order if m in tests], 2):
         a, b = values(tests[left]), values(tests[right])
         for field, group, mask in groups(features):
@@ -59,9 +59,9 @@ def paired_rows(dataset, seed, tests, features):
                            delta=d.mean(), weighted_delta=d.mean() * mask.mean())
 
 
-def version_effects(slices):
+def regularization_effects(slices):
     """同轮比较四个 DCCF 变体。测试集只比较按各自 dev 选出的权重。"""
-    models = ['DCCF', 'DCCF_no_cl', 'DCCF_old', 'DCCF_old_no_cl']
+    models = ['DCCF', 'DCCF_no_cl', 'DCCF_final', 'DCCF_final_no_cl']
     data = pd.DataFrame(slices)
     data = data[data.model.isin(models)].copy()
     if not set(models).issubset(data.model.unique()):
@@ -72,16 +72,16 @@ def version_effects(slices):
         # 只保留四个模型都有观测值的轮次，不外推早停后的指标。
         wide = data.pivot(index=index, columns='model', values=metric).dropna()
         wide['metric'] = metric
-        wide['cl_new'] = wide.DCCF - wide.DCCF_no_cl
-        wide['cl_old'] = wide.DCCF_old - wide.DCCF_old_no_cl
-        wide['interaction'] = wide.cl_new - wide.cl_old
-        wide['version_full'] = wide.DCCF - wide.DCCF_old
-        wide['version_no_cl'] = wide.DCCF_no_cl - wide.DCCF_old_no_cl
+        wide['cl_initial'] = wide.DCCF - wide.DCCF_no_cl
+        wide['cl_final'] = wide.DCCF_final - wide.DCCF_final_no_cl
+        wide['interaction'] = wide.cl_initial - wide.cl_final
+        wide['reg_full'] = wide.DCCF - wide.DCCF_final
+        wide['reg_no_cl'] = wide.DCCF_no_cl - wide.DCCF_final_no_cl
         yield from wide.reset_index().to_dict('records')
 
 
 def reference_rows(runs, averages):
-    """旧版映射到历史 DCCF。新版只展示相对旧版的变动，不标作复现误差。"""
+    """历史表使用传播后正则，初始嵌入正则仅列作对照。"""
     table = pd.read_csv(REFERENCE, dtype=str, keep_default_na=False)
     for row in runs + averages:
         dataset, model = row['dataset'], row['model']
@@ -105,8 +105,7 @@ def reference_rows(runs, averages):
             # 历史单种子值和均值均只有四位小数。按相同显示精度作差，原值保留在 runs/averages。
             now = float(f'{row[metric]:.4f}')
             yield dict(dataset=dataset, model=model, seed=key, reference_model=target,
-                       purpose='regularizer_change' if model == INITIAL else (
-                           'version_change' if model in ('DCCF', 'DCCF_no_cl') else 'replication'),
+                       purpose='regularizer_change' if MODELS[model][2] == 'initial' else 'replication',
                        metric=metric, reference=old, current=now, delta=now-old,
                        relative_pct=100*(now-old)/old, same_4dp=old == now,
                        reference_std=parts[1] if len(parts) > 1 else None,
@@ -182,7 +181,7 @@ def summary_text(averages, count, pilot, total):
                                              '|'.join(scores), row['best'])
 
 
-def summarize(root, pilot=None, models=MODELS):
+def summarize(root, pilot=None):
     dest = root / 'report'
     dest.mkdir(exist_ok=True)
     runs, epochs, pairs, slices, profiles, status = [], [], [], [], [], []
@@ -197,7 +196,7 @@ def summarize(root, pilot=None, models=MODELS):
             features = {s: pd.read_csv(inputs / f'{s}.csv') for s in ('dev', 'test')}
         for seed in SEEDS:
             tests = {}
-            for model in models:
+            for model in MODELS:
                 folder = root / dataset / f'seed{seed}' / model
                 meta = dict(dataset=dataset, model=model, seed=seed)
                 done = completed(folder)
@@ -205,12 +204,13 @@ def summarize(root, pilot=None, models=MODELS):
                 if not done:
                     continue
                 job = read_json(folder / 'job.json')
-                if model == INITIAL:
-                    check(job['options']['model_name'] == 'DCCF_old' and
-                          job['options']['ablation'] == 'full' and
-                          job['options']['emb_reg_target'] == 'initial' and
-                          read_json(folder / 'evaluation.json')['parsed']['emb_reg_target'] == 'initial',
-                          f'正则对照配置不匹配 {folder}')
+                model_name, ablation, target = MODELS[model]
+                check(job['options']['model_name'] == model_name, f'模型不匹配 {folder}')
+                if model_name == 'DCCF':
+                    parsed = read_json(folder / 'evaluation.json')['parsed']
+                    for key, expected in [('ablation', ablation), ('emb_reg_target', target)]:
+                        check(job['options'].get(key) == parsed.get(key) == expected,
+                              f'{key} 配置不匹配 {folder}')
                 check(job['inputs'] == digest(inputs / 'ready.json') and
                       (job['dataset'], job['variant'], job['seed']) == (dataset, model, seed)
                       and job['options']['epoch'] == (pilot or 100), f'任务与数据不匹配 {folder}')
@@ -243,7 +243,7 @@ def summarize(root, pilot=None, models=MODELS):
     if user_rows:
         with atomic(dest / 'user_ranks.csv.gz') as tmp:
             pd.concat(user_rows, ignore_index=True).to_csv(tmp, index=False, compression='gzip')
-        effects = list(version_effects(slices))
+        effects = list(regularization_effects(slices))
         if effects:
             write_table(dest, 'effects', effects)
     if runs and not pilot:

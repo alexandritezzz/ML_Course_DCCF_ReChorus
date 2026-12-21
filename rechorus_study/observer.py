@@ -1,7 +1,6 @@
 """只观察原生 forward / loss 的结果，不替换训练目标，也不增加随机采样。"""
 import numpy as np
 import torch
-from torch.nn import functional as F
 
 
 class BatchObserver:
@@ -9,7 +8,7 @@ class BatchObserver:
         self.model = model
         self.batches = []
         self.parts = None
-        # 新版能直接给出四项损失。捕获同一次计算，避免重复构建 InfoNCE 大矩阵。
+        # 直接读取 DCCF 同一次计算的四项损失，避免重复构建 InfoNCE 大矩阵。
         if hasattr(model, 'loss_components'):
             components = model.loss_components
 
@@ -35,16 +34,8 @@ class BatchObserver:
         margin = pred[:, 0] - pred[:, 1]
         values = dict(pair_win=(margin > 0).float().mean(), margin=margin.mean(),
                       pos_score=pred[:, 0].mean(), neg_score=pred[:, 1].mean())
-        if 'views' in output:
-            model = self.model
-            if self.parts is not None:
-                ranking, emb, cen, ssl = self.parts
-            else:
-                # 旧版没有分项接口。按旧公式复算前三项，余量为已加权的 CL。
-                ranking = F.softplus(-margin).mean()
-                emb = model.emb_reg * (output['u_emb'].norm().square() + output['i_emb'].norm().square())
-                cen = model.cen_reg * (model.user_intent.norm().square() + model.item_intent.norm().square())
-                ssl = loss - (ranking + emb + cen) if model.use_cl else loss.new_zeros(())
+        if self.parts is not None:
+            ranking, emb, cen, ssl = self.parts
             values.update(ranking=ranking, emb=emb, cen=cen, ssl=ssl,
                           user_norm=output['u_emb'].norm(dim=-1).mean(),
                           item_norm=output['i_emb'].norm(dim=-1).mean(),
