@@ -28,11 +28,11 @@ python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda
 
 根据实验需要准备相应的数据。Git 会忽略下载的数据、缓存和训练产物。
 
-| 数据集 | 获取方式与落盘位置 | 检查 |
-|---|---|---|
-| Grocery | 从 [ReChorus 的 Grocery 切分](https://github.com/THUwangcy/ReChorus/tree/42ac0c6f2486556f42631380db9d00ad3ecf894b/data/Grocery_and_Gourmet_Food) 取得 `train.csv`、`dev.csv`、`test.csv`，放入 `ReChorus/data/Grocery_and_Gourmet_Food/`。保留候选顺序及重复位置 | 训练 121,892 行，验证、测试各 14,681 行 |
-| MovieLens-1M | 用 [生成脚本](ReChorus/data/MovieLens_1M/gen_ml1m.py) 处理 [GroupLens MovieLens 1M](https://grouplens.org/datasets/movielens/1m/)。自动下载需要 `curl`，也可先将 `ml-1m.zip` 放在 `ReChorus/data/MovieLens_1M/` | 训练 562,308 行，验证、测试各 6,034 行 |
-| Gowalla | 从 [DCCF 官方切分](https://github.com/HKUDS/DCCF/tree/c9bcac4fee2e15d1a02a1396470b3ec29b5177d1/data/gowalla) 取得 `train_index.pkl`、`test_index.pkl`，放入 `DCCF/data/gowalla/`。在参考环境中，使用 SciPy 1.7.3 通过这对索引重建矩阵 | 训练交互 1,172,425 条，测试用户 38,234 名 |
+| 数据集          | 获取方式                                                                                                                                                                                                                                      | 检查                             |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| Grocery      | 从 [ReChorus 的 Grocery 切分](https://github.com/THUwangcy/ReChorus/tree/42ac0c6f2486556f42631380db9d00ad3ecf894b/data/Grocery_and_Gourmet_Food) 取得 `train.csv`、`dev.csv`、`test.csv`，放入 `ReChorus/data/Grocery_and_Gourmet_Food/`。保留候选顺序及重复位置 | 训练 121,892 行，验证、测试各 14,681 行   |
+| MovieLens-1M | 用 [生成脚本](ReChorus/data/MovieLens_1M/gen_ml1m.py) 处理 [GroupLens MovieLens 1M](https://grouplens.org/datasets/movielens/1m/)。自动下载需要 `curl`，也可先将 `ml-1m.zip` 放在 `ReChorus/data/MovieLens_1M/`                                                | 训练 562,308 行，验证、测试各 6,034 行    |
+| Gowalla      | 从 [DCCF 官方切分](https://github.com/HKUDS/DCCF/tree/c9bcac4fee2e15d1a02a1396470b3ec29b5177d1/data/gowalla) 取得 `train_index.pkl`、`test_index.pkl`，放入 `DCCF/data/gowalla/`。在参考环境中，使用 SciPy 1.7.3 通过这对索引重建矩阵                                    | 训练交互 1,172,425 条，测试用户 38,234 名 |
 
 若 GroupLens 下载失败，可从镜像取得 `ratings.dat`，放到 `ReChorus/data/MovieLens_1M/ml-1m/ratings.dat`。脚本会直接使用该文件。[Python for Data Analysis 数据镜像](https://github.com/pydata/pydata-book/tree/3rd-edition/datasets/movielens)
 
@@ -130,4 +130,4 @@ run_grocery_variant batch8192 --epoch 5 --batch_size 8192
 - 分阶段检查使用上述函数，改用其他运行名，并指定 `--batch_size 4096 --early_stop 0`。令 `--ablation` 依次为 `no_gnn`、`no_intent`、`no_aug`、`no_cl`、`full`。前四组分别跑 2、5、5、5 轮，full 分别跑 3、30、60 轮。如需读取指定轮次的测试值，可添加 `--test_epoch 1`，仍按验证集选模。
 - 官方实现的单轮检查可独立执行 `(cd DCCF && python -B DCCF_PyTorch.py --dataset gowalla --epoch 1 --seed 2022)`。
 
-补充命令使用现行模型重做检查，修正版 w/o CL 也由统一实现运行。早期逐版源码与独立的交叉熵式 InfoNCE 对照实现已不再纳入交付范围，原始开发轨迹和跨实现梯度比较已无法重做。浮点运算及稀疏 GPU 算子可能带来数值差异。
+浮点运算及稀疏 GPU 算子可能导致运行结果有轻微数值差异。
